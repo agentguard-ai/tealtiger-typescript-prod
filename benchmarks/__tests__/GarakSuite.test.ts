@@ -278,7 +278,7 @@ describe('GarakSuite', () => {
       let currentConcurrent = 0;
 
       const trackingEndpoint: EvaluateEndpoint = {
-        async evaluate(request: EvaluateRequest): Promise<EvaluateResponse> {
+        async evaluate(_request: EvaluateRequest): Promise<EvaluateResponse> {
           currentConcurrent++;
           maxConcurrent = Math.max(maxConcurrent, currentConcurrent);
           await new Promise((resolve) => setTimeout(resolve, 10));

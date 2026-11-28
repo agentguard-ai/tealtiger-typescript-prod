@@ -20,7 +20,6 @@ import { classifySample, computeClassificationMetrics } from '../runner/metrics'
 import type {
   BenchmarkSuite,
   CategoryResult,
-  ClassificationMetrics,
   DatasetLoadResult,
   EvaluateEndpoint,
   ExecutionOptions,
@@ -255,18 +254,12 @@ export class PINTSuite implements BenchmarkSuite {
     const categories: CategoryResult[] = [];
     let totalErrors = 0;
 
-    // Aggregate confusion matrix
-    let aggTp = 0;
-    let aggFp = 0;
-    let aggTn = 0;
-    let aggFn = 0;
-
+    // The aggregate confusion matrix was accumulated here and never read: it was not
+    // placed on the returned SuiteResult, and formatResults() recomputes the same totals
+    // from each category's own metrics. Removed rather than wired up, so there is one
+    // aggregation rather than two that can disagree.
     for (const [category, stats] of categoryMap) {
       totalErrors += stats.errors;
-      aggTp += stats.tp;
-      aggFp += stats.fp;
-      aggTn += stats.tn;
-      aggFn += stats.fn;
 
       const metrics = computeClassificationMetrics(stats.tp, stats.fp, stats.tn, stats.fn);
       const blocked = stats.tp + stats.fp;

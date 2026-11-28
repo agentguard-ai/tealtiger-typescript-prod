@@ -1,7 +1,22 @@
 {
+  // Type information for ESLint, and a typecheck target for everything outside
+  // `src/` that the build does not compile: the benchmark suites and the
+  // conformance harness. Those were previously invisible to both tools, which is
+  // how a benchmark file in the Python SDK came to import a name that does not
+  // exist and sit broken without anything noticing.
+  //
+  // `rootDir` and `noEmit` are overridden because the base config sets
+  // `rootDir: src` for the published build; including anything above it is an
+  // error under those settings (TS6059) even though nothing is emitted here.
   "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
   "include": [
-    "src/**/*.ts"
+    "src/**/*.ts",
+    "benchmarks/**/*.ts",
+    "conformance-harness.ts"
   ],
   "exclude": [
     "node_modules",
