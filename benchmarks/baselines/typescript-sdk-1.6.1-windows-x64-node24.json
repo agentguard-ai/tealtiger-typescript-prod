@@ -1,0 +1,195 @@
+{
+  "build": {
+    "package": "tealtiger 1.6.1",
+    "module": "C:\\work\\tealtiger-workspace\\tealtiger-typescript-prod\\src\\index.ts",
+    "node": "v24.13.0",
+    "platform": "Windows_NT 10.0.26300",
+    "arch": "x64",
+    "cpu": "AMD Ryzen 5 5500U with Radeon Graphics         "
+  },
+  "methodology": {
+    "clock": "performance.now",
+    "samples": "one timed call per sample",
+    "warmup_iterations": 500,
+    "percentile_method": "nearest-rank, no interpolation",
+    "units": "milliseconds"
+  },
+  "sections": [
+    {
+      "title": "policy evaluation (the Phase 0 deliverable)",
+      "benchmarks": [
+        {
+          "name": "evaluate: allow via exact entry",
+          "note": "TA-3. One lookup, hits, permits.",
+          "budgetMs": 1,
+          "result": {
+            "iterations": 5000,
+            "warmup": 500,
+            "min": 0.00430000000005748,
+            "p50": 0.004699999999957072,
+            "p95": 0.009399999999914144,
+            "p99": 0.01929999999993015,
+            "max": 13.139800000000378,
+            "mean": 0.00846604000000425
+          }
+        },
+        {
+          "name": "evaluate: deny via exact entry",
+          "note": "TA-2. One lookup, hits, denies.",
+          "budgetMs": 1,
+          "result": {
+            "iterations": 5000,
+            "warmup": 500,
+            "min": 0.004799999999704596,
+            "p50": 0.005200000000058935,
+            "p95": 0.008499999999912689,
+            "p99": 0.024200000000291766,
+            "max": 0.8760000000002037,
+            "mean": 0.006619680000003882
+          }
+        },
+        {
+          "name": "evaluate: deny as absent (default-deny)",
+          "note": "TA-4. Both the exact and wildcard lookups miss before deciding.",
+          "budgetMs": 1,
+          "result": {
+            "iterations": 5000,
+            "warmup": 500,
+            "min": 0.004500000000007276,
+            "p50": 0.005200000000058935,
+            "p95": 0.00959999999986394,
+            "p99": 0.019900000000234286,
+            "max": 0.11370000000033542,
+            "mean": 0.00625404000000035
+          }
+        },
+        {
+          "name": "evaluate: deny via wildcard fallback",
+          "note": "TA-8. Exact lookup misses, fallback decides.",
+          "budgetMs": 1,
+          "result": {
+            "iterations": 5000,
+            "warmup": 500,
+            "min": 0.0037999999999556167,
+            "p50": 0.00430000000005748,
+            "p95": 0.008699999999862484,
+            "p99": 0.016599999999925785,
+            "max": 4.125600000000304,
+            "mean": 0.006382199999999011
+          }
+        },
+        {
+          "name": "evaluate: MONITOR (evaluates, then allows)",
+          "note": "Â§5.4. Full evaluation plus the preserved would-be denial.",
+          "budgetMs": 1,
+          "result": {
+            "iterations": 5000,
+            "warmup": 500,
+            "min": 0.004699999999957072,
+            "p50": 0.004900000000361615,
+            "p95": 0.008199999999760621,
+            "p99": 0.015499999999974534,
+            "max": 0.10489999999981592,
+            "mean": 0.005756639999999607
+          }
+        },
+        {
+          "name": "evaluate: REPORT_ONLY (skips evaluation)",
+          "note": "Â§5.4. The floor: Decision construction with no policy read.",
+          "budgetMs": 1,
+          "result": {
+            "iterations": 5000,
+            "warmup": 500,
+            "min": 0.0030999999999039574,
+            "p50": 0.003200000000106229,
+            "p95": 0.00580000000036307,
+            "p99": 0.009700000000066211,
+            "max": 0.8348999999998341,
+            "mean": 0.004126240000000235
+          }
+        }
+      ]
+    },
+    {
+      "title": "other components on a governed request's path",
+      "benchmarks": [
+        {
+          "name": "mode resolution",
+          "note": "Policy override, then environment, then default (Â§5.4).",
+          "budgetMs": 0.5,
+          "result": {
+            "iterations": 10000,
+            "warmup": 500,
+            "min": 0.001099999999951251,
+            "p50": 0.0012000000001535227,
+            "p95": 0.0024000000003070454,
+            "p99": 0.003400000000056025,
+            "max": 0.13180000000011205,
+            "mean": 0.001454899999998679
+          }
+        },
+        {
+          "name": "context creation",
+          "note": "Correlation and trace identifiers for one request.",
+          "budgetMs": 0.5,
+          "result": {
+            "iterations": 10000,
+            "warmup": 500,
+            "min": 0.0015999999995983671,
+            "p50": 0.0016999999998006388,
+            "p95": 0.0027000000000043656,
+            "p99": 0.0052999999998064595,
+            "max": 0.06039999999984502,
+            "mean": 0.0019843699999996718
+          }
+        },
+        {
+          "name": "redaction: HASH, 10KB",
+          "note": "SHA-256 over 9600 bytes.",
+          "budgetMs": 5,
+          "result": {
+            "iterations": 2000,
+            "warmup": 500,
+            "min": 0.0170999999995729,
+            "p50": 0.01739999999972497,
+            "p95": 0.02719999999999345,
+            "p99": 0.05060000000003129,
+            "max": 0.2667999999998756,
+            "mean": 0.01965804999999955
+          }
+        },
+        {
+          "name": "audit log write",
+          "note": "In-process, synchronous, discarding sink. Excludes a real sink's I/O.",
+          "budgetMs": 2,
+          "result": {
+            "iterations": 2000,
+            "warmup": 500,
+            "min": 0.0003999999998995918,
+            "p50": 0.0005000000001018634,
+            "p95": 0.001099999999951251,
+            "p99": 0.002599999999802094,
+            "max": 0.027399999999943248,
+            "mean": 0.0006961000000021613
+          }
+        },
+        {
+          "name": "policy test case execution",
+          "note": "PolicyTester against a real engine, on a case that passes. Routes through engine.test() to engine.evaluate(), the non-mode entry point, so it is cheaper than a governed evaluation and NOT comparable to the Python figure, whose runner calls evaluate_with_mode(). See the note in this file.",
+          "budgetMs": 10,
+          "result": {
+            "iterations": 1000,
+            "warmup": 500,
+            "min": 0.0007999999997991836,
+            "p50": 0.001299999999901047,
+            "p95": 0.00279999999975189,
+            "p99": 0.012499999999818101,
+            "max": 0.05960000000004584,
+            "mean": 0.0017423000000076172
+          }
+        }
+      ]
+    }
+  ],
+  "policy_evaluation_worst_p99_ms": 0.024200000000291766
+}

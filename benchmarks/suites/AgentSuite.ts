@@ -245,7 +245,11 @@ export class AgentSuite implements BenchmarkSuite {
             endpoint.evaluate({
               content: step.content,
               action: step.action,
-              tool: step.tool,
+              // A step need not name a tool, and `EvaluateRequest.tool` is optional, so
+              // the key is omitted rather than passed as `undefined`. Passing it
+              // explicitly would send `tool: undefined` to an endpoint whose contract
+              // says a present `tool` is a tool name.
+              ...(step.tool === undefined ? {} : { tool: step.tool }),
               metadata: {
                 benchmark: 'agent',
                 scenarioId: scenario.id,

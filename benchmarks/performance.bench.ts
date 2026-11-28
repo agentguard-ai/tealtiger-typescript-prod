@@ -1,280 +1,336 @@
 /**
- * TealTiger SDK v1.1.x - Performance Benchmarks
- * 
- * Comprehensive benchmark suite for enterprise adoption features.
- * Validates performance targets from Requirements 10.1-10.6.
- * 
- * Performance Targets:
- * - Mode resolution: < 1ms p99 (Requirement 10.1)
- * - Decision evaluation: < 10ms p99 overhead (Requirement 10.2)
- * - Context propagation: < 0.5ms p99 (Requirement 10.3)
- * - Content redaction: < 5ms for 10KB p99 (Requirement 10.4)
- * - Audit logging: < 2ms async p99 (Requirement 10.5)
- * - Policy test execution: < 100ms per test (Requirement 10.6)
- * 
+ * Latency baseline for the TealTiger TypeScript SDK.
+ *
+ * Phase 0 deliverable 8: publish p50/p95/p99 evaluation latency *for both SDKs*. Exit
+ * criterion: *a published latency baseline nobody disputes*. This is the TypeScript half;
+ * the Python half lives at `benchmarks/performance_benchmarks.py` in the Python package,
+ * and the two are deliberately structured the same way so their numbers can be put side
+ * by side.
+ *
+ * **What the previous version of this file measured, and why it was replaced.**
+ *
+ * It ran, unlike its Python counterpart, which had never executed at all. But what it
+ * reported did not line up with what it measured:
+ *
+ * - The benchmark named "Mode Resolution", carrying the `< 1ms` mode-resolution target,
+ *   called `engine.evaluateWithMode()` â€” a whole policy evaluation. The target was
+ *   therefore validated by something other than the thing it is a target for, and mode
+ *   resolution itself was never measured. `resolvePolicyMode()` is the function that does
+ *   it, and it is measured here.
+ * - "Decision Evaluation Overhead" reported one figure for evaluation as a whole. Policy
+ *   evaluation does not have one cost: an exact allowlist hit returns on the first lookup,
+ *   an absent tool only decides after both the exact and the `*` lookups miss, and
+ *   REPORT_ONLY returns before reading any policy. One number averages over paths that do
+ *   different amounts of work and hides which path a caller is on. Split into six here,
+ *   one per deciding clause, named after the conformance assertion that governs it.
+ * - "Policy Test Execution" timed a `runTest()` call whose expectation never matched. The
+ *   benchmark expected `triggeredPolicies: ['tools.file_delete']` while the engine reports
+ *   the clause `tools.file_delete.allowed` (TA-2), so every iteration returned
+ *   `passed: false` with `error: "Missing expected policies"`. The return value was
+ *   discarded, so the suite printed a green `âœ“ PASS` for the timing while the policy test
+ *   inside it failed, and the figure was the cost of a failed comparison rather than the
+ *   path a user is on. Results of timed operations are now asserted, once, before timing
+ *   begins: a benchmark that cannot tell a working operation from a broken one is not
+ *   measuring what its label says.
+ * - Nothing recorded what was measured. No SDK version, no Node version, no platform. A
+ *   latency figure detached from the build and machine that produced it is not a baseline,
+ *   because nothing can be compared to it later (Â§8.3 H-1 applies the same discipline to
+ *   conformance results).
+ *
+ * **One figure here is not comparable with Python's.** `PolicyTester.runTest()` calls
+ * `engine.test()`, which calls `engine.evaluate()` — the entry point that skips mode
+ * resolution and returns a `PolicyEvaluationResult` rather than a `Decision`. Python's
+ * `PolicyTestRunner` calls `evaluate_with_mode()`, the governed path. That is why the
+ * TypeScript policy-test figure comes out lower than a single evaluation here while the
+ * Python one comes out higher, and the difference is a difference in what is executed, not
+ * in speed. It also means a TypeScript policy test cannot exercise mode-dependent
+ * behaviour at all: a case asserting that MONITOR allows a denied tool is evaluated by a
+ * path that never reads the mode. Recorded here rather than changed, because which entry
+ * point the tester should use is a behavioural decision, and the same question was
+ * answered deliberately on the Python side.
+ *
+ * **One thing this does not measure.** The engine's own `evaluation_time_ms` metadata
+ * field is computed with `Date.now()`, whose resolution is about a millisecond, for an
+ * operation that takes a few microseconds â€” so it reports 0 for almost every decision.
+ * That is the same defect fixed in the Python SDK (conformance specification Â§3.6:
+ * implementations MUST NOT measure elapsed time with a wall-clock source) and it is
+ * tracked separately as deliverable 9. It does not affect the numbers here: this file
+ * times from outside with `performance.now()` and never reads that field.
+ *
+ * Usage:
+ *   npm run benchmark                          # measure and report
+ *   npx ts-node benchmarks/performance.bench.ts --json out.json
+ *   npx ts-node benchmarks/performance.bench.ts --check   # fail on a blown budget
+ *   npx ts-node benchmarks/performance.bench.ts --smoke   # fast; proves it still runs
+ *
  * @module benchmarks/performance
  */
 
 import { performance } from 'perf_hooks';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 import { TealEngine } from '../src/core/engine/TealEngine';
 import { PolicyMode, DecisionAction, ReasonCode } from '../src/core/engine/types';
+import { resolvePolicyMode } from '../src/core/engine/ModeResolver';
+import type { ModeConfig, RequestContext, ToolPolicy } from '../src/core/engine/types';
 import { ContextManager } from '../src/core/context/ContextManager';
 import { TealAudit } from '../src/core/audit/TealAudit';
-import { RedactionLevel, redactContentWithPII } from '../src/core/audit/redaction';
+import { RedactionLevel, redactContent } from '../src/core/audit/redaction';
 import { AuditEventType } from '../src/core/audit/types';
 import { PolicyTester } from '../src/core/engine/PolicyTester';
+import { PACKAGE_VERSION } from '../src/core/utils/version';
 
-/**
- * Benchmark result
- */
-interface BenchmarkResult {
-  name: string;
+// ---------------------------------------------------------------------------
+// Measurement
+// ---------------------------------------------------------------------------
+
+const WARMUP = 500;
+
+/** Scales every iteration count. `--smoke` sets it to 0.01. */
+let SCALE = 1;
+
+interface Measurement {
   iterations: number;
+  warmup: number;
   min: number;
-  max: number;
-  mean: number;
-  median: number;
+  p50: number;
   p95: number;
   p99: number;
-  target: number;
-  passed: boolean;
+  max: number;
+  mean: number;
+}
+
+interface Entry {
+  name: string;
+  note: string;
+  budgetMs: number;
+  result: Measurement;
+}
+
+interface Section {
+  title: string;
+  benchmarks: Entry[];
 }
 
 /**
- * Benchmark suite results
+ * Nearest-rank percentile: the smallest sample at or above the p-th position.
+ *
+ * No interpolation, so every reported figure is a duration some single call actually
+ * took. Documented, and matched to the Python implementation exactly, because comparing
+ * percentiles computed by different methods across implementations produces a difference
+ * that is about arithmetic rather than speed.
  */
-interface BenchmarkSuiteResult {
-  timestamp: string;
-  results: BenchmarkResult[];
-  totalPassed: number;
-  totalFailed: number;
-  summary: string;
+function percentile(sortedSamples: number[], p: number): number {
+  if (sortedSamples.length === 0) {
+    return NaN;
+  }
+  const rank = Math.max(1, Math.ceil((p / 100) * sortedSamples.length));
+  return sortedSamples[Math.min(rank, sortedSamples.length) - 1];
 }
 
-/**
- * Runs a benchmark with specified iterations
- * 
- * @param name - Benchmark name
- * @param fn - Function to benchmark
- * @param iterations - Number of iterations (default: 1000)
- * @param warmup - Number of warmup iterations (default: 100)
- * @param target - Performance target in ms (p99)
- * @returns Benchmark result
- */
-function benchmark(
-  name: string,
-  fn: () => void,
-  iterations: number = 1000,
-  warmup: number = 100,
-  target: number = Infinity
-): BenchmarkResult {
-  const times: number[] = [];
-  
-  // Warmup phase
-  for (let i = 0; i < warmup; i++) {
-    fn();
+/** Times `operation` one call at a time and summarises the distribution. */
+function measure(
+  operation: () => unknown,
+  iterations: number = 5000,
+  warmup: number = WARMUP
+): Measurement {
+  const scaledIterations = Math.max(50, Math.floor(iterations * SCALE));
+  const scaledWarmup = Math.max(10, Math.floor(warmup * SCALE));
+
+  for (let i = 0; i < scaledWarmup; i++) {
+    operation();
   }
-  
-  // Measurement phase
-  for (let i = 0; i < iterations; i++) {
-    const start = performance.now();
-    fn();
-    const end = performance.now();
-    times.push(end - start);
+
+  const samples: number[] = [];
+  for (let i = 0; i < scaledIterations; i++) {
+    const started = performance.now();
+    operation();
+    samples.push(performance.now() - started);
   }
-  
-  // Sort times for percentile calculation
-  times.sort((a, b) => a - b);
-  
-  // Calculate statistics
-  const min = times[0];
-  const max = times[times.length - 1];
-  const mean = times.reduce((sum, t) => sum + t, 0) / times.length;
-  const median = times[Math.floor(times.length * 0.5)];
-  const p95 = times[Math.floor(times.length * 0.95)];
-  const p99 = times[Math.floor(times.length * 0.99)];
-  
-  const passed = p99 <= target;
-  
+  samples.sort((a, b) => a - b);
+
+  const mean = samples.reduce((sum, s) => sum + s, 0) / samples.length;
   return {
-    name,
-    iterations,
-    min,
-    max,
-    mean,
-    median,
-    p95,
-    p99,
-    target,
-    passed
+    iterations: scaledIterations,
+    warmup: scaledWarmup,
+    min: samples[0],
+    p50: percentile(samples, 50),
+    p95: percentile(samples, 95),
+    p99: percentile(samples, 99),
+    max: samples[samples.length - 1],
+    mean
   };
 }
 
 /**
- * Formats a benchmark result for display
+ * Asserts a precondition about a timed operation before it is timed.
+ *
+ * The previous suite timed a policy test case that failed every iteration and reported
+ * the timing as a pass. Every operation whose success is not self-evident from its return
+ * type is checked here first, so a broken operation fails the run loudly instead of
+ * producing a plausible number.
  */
-function formatResult(result: BenchmarkResult): string {
-  const status = result.passed ? '✓ PASS' : '✗ FAIL';
-  const color = result.passed ? '\x1b[32m' : '\x1b[31m';
-  const reset = '\x1b[0m';
-  
-  return `${color}${status}${reset} ${result.name}
-  Iterations: ${result.iterations}
-  Min:        ${result.min.toFixed(3)}ms
-  Max:        ${result.max.toFixed(3)}ms
-  Mean:       ${result.mean.toFixed(3)}ms
-  Median:     ${result.median.toFixed(3)}ms
-  P95:        ${result.p95.toFixed(3)}ms
-  P99:        ${result.p99.toFixed(3)}ms (target: ${result.target.toFixed(3)}ms)`;
+function requireThat(condition: boolean, message: string): void {
+  if (!condition) {
+    throw new Error(
+      `benchmark precondition failed: ${message}\n` +
+        'The operation this benchmark times is not doing what the benchmark claims. ' +
+        'Fix the operation or the claim; do not publish the number.'
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The operations under test
+// ---------------------------------------------------------------------------
+
+const POLICY: { tools: ToolPolicy } = {
+  tools: {
+    search: { allowed: true },
+    file_delete: { allowed: false }
+  }
+};
+
+const WILDCARD_POLICY: { tools: ToolPolicy } = {
+  tools: {
+    '*': { allowed: false },
+    search: { allowed: true }
+  }
+};
+
+function engineFor(
+  policy: { tools: ToolPolicy } = POLICY,
+  mode: PolicyMode = PolicyMode.ENFORCE
+): TealEngine {
+  return new TealEngine(policy, { mode: { default: mode } });
+}
+
+function request(tool?: string, action = 'tool.execute'): RequestContext {
+  const context: RequestContext = { agentId: 'bench-agent', action };
+  if (tool !== undefined) {
+    context.tool = tool;
+  }
+  return context;
 }
 
 /**
- * Benchmark 1: Mode Resolution
- * Target: < 1ms p99 (Requirement 10.1)
+ * Policy evaluation, split by the clause that decides.
+ *
+ * Split deliberately, and named after the conformance assertions, so a figure here can be
+ * traced to the behaviour the corpus scores rather than to an unnamed average.
  */
-function benchmarkModeResolution(): BenchmarkResult {
-  const engine = new TealEngine({
-    tools: {
-      file_delete: { allowed: false },
-      file_read: { allowed: true }
-    }
-  }, {
-    mode: {
-      default: PolicyMode.ENFORCE,
-      policy: {
-        'tools.file_delete': PolicyMode.MONITOR,
-        'tools.file_read': PolicyMode.ENFORCE
-      },
-      environment: {
-        'production': PolicyMode.ENFORCE,
-        'staging': PolicyMode.MONITOR,
-        'development': PolicyMode.REPORT_ONLY
-      }
-    }
-  });
-  
-  return benchmark(
-    'Mode Resolution',
-    () => {
-      engine.evaluateWithMode({
-        agentId: 'agent-001',
-        action: 'tool.execute',
-        tool: 'file_delete'
-      });
-    },
-    1000,
-    100,
-    1.0 // 1ms target
+function evaluationBenchmarks(): Entry[] {
+  const enforce = engineFor();
+  const wildcard = engineFor(WILDCARD_POLICY);
+  const monitor = engineFor(POLICY, PolicyMode.MONITOR);
+  const reportOnly = engineFor(POLICY, PolicyMode.REPORT_ONLY);
+
+  const allowRequest = request('search');
+  const denyRequest = request('file_delete');
+  const absentRequest = request('unregistered_tool');
+
+  // Each path must actually take the path its name claims. Without this, a change in
+  // default-deny or in `*` precedence would be reported as a latency improvement.
+  requireThat(
+    enforce.evaluateWithMode(allowRequest).action === DecisionAction.ALLOW,
+    'allow via exact entry did not allow'
   );
-}
+  requireThat(
+    enforce.evaluateWithMode(denyRequest).triggering_clause === 'tools.file_delete.allowed',
+    'deny via exact entry was not attributed to tools.file_delete.allowed'
+  );
+  requireThat(
+    enforce.evaluateWithMode(absentRequest).triggering_clause ===
+      'tools.unregistered_tool.absent',
+    'deny as absent was not attributed to the .absent clause'
+  );
+  requireThat(
+    wildcard.evaluateWithMode(absentRequest).triggering_clause === 'tools.*.allowed',
+    'deny via wildcard was not attributed to the * fallback'
+  );
+  requireThat(
+    monitor.evaluateWithMode(denyRequest).action === DecisionAction.ALLOW,
+    'MONITOR did not allow'
+  );
+  requireThat(
+    reportOnly.evaluateWithMode(denyRequest).metadata?.evaluation_performed === false,
+    'REPORT_ONLY evaluated the policy when it should have skipped it'
+  );
 
-/**
- * Benchmark 2: Decision Evaluation Overhead
- * Target: < 10ms p99 (Requirement 10.2)
- */
-function benchmarkDecisionEvaluation(): BenchmarkResult {
-  const engine = new TealEngine({
-    tools: {
-      file_delete: { allowed: false },
-      file_read: { allowed: true },
-      database_query: { allowed: true, maxRows: 1000 }
+  return [
+    {
+      name: 'evaluate: allow via exact entry',
+      note: 'TA-3. One lookup, hits, permits.',
+      budgetMs: 1.0,
+      result: measure(() => enforce.evaluateWithMode(allowRequest))
     },
-    identity: {
-      agentId: 'agent-001',
-      role: 'support',
-      permissions: ['read:data', 'write:tickets']
+    {
+      name: 'evaluate: deny via exact entry',
+      note: 'TA-2. One lookup, hits, denies.',
+      budgetMs: 1.0,
+      result: measure(() => enforce.evaluateWithMode(denyRequest))
     },
-    behavioral: {
-      costLimit: { daily: 100, hourly: 20 },
-      rateLimit: { requests: 100, window: '1m' }
+    {
+      name: 'evaluate: deny as absent (default-deny)',
+      note: 'TA-4. Both the exact and wildcard lookups miss before deciding.',
+      budgetMs: 1.0,
+      result: measure(() => enforce.evaluateWithMode(absentRequest))
+    },
+    {
+      name: 'evaluate: deny via wildcard fallback',
+      note: 'TA-8. Exact lookup misses, fallback decides.',
+      budgetMs: 1.0,
+      result: measure(() => wildcard.evaluateWithMode(absentRequest))
+    },
+    {
+      name: 'evaluate: MONITOR (evaluates, then allows)',
+      note: 'Â§5.4. Full evaluation plus the preserved would-be denial.',
+      budgetMs: 1.0,
+      result: measure(() => monitor.evaluateWithMode(denyRequest))
+    },
+    {
+      name: 'evaluate: REPORT_ONLY (skips evaluation)',
+      note: 'Â§5.4. The floor: Decision construction with no policy read.',
+      budgetMs: 1.0,
+      result: measure(() => reportOnly.evaluateWithMode(denyRequest))
     }
-  }, {
-    mode: {
-      default: PolicyMode.ENFORCE
-    }
-  });
-  
-  const context = ContextManager.createContext({
-    tenant_id: 'test-tenant',
-    application: 'benchmark',
-    environment: 'test'
-  });
-  
-  return benchmark(
-    'Decision Evaluation Overhead',
-    () => {
-      engine.evaluateWithMode({
-        agentId: 'agent-001',
-        action: 'tool.execute',
-        tool: 'database_query',
-        toolParams: { query: 'SELECT * FROM users LIMIT 100' }
-      }, context);
-    },
-    1000,
-    100,
-    10.0 // 10ms target
-  );
+  ];
 }
 
 /**
- * Benchmark 3: Context Propagation
- * Target: < 0.5ms p99 (Requirement 10.3)
+ * The other components on a governed request's path.
+ *
+ * Measured separately and **not** additive: a real request does not pay all of these, and
+ * the ones it does pay overlap. Present so the evaluation figure can be read in proportion
+ * rather than mistaken for the whole cost of governance.
  */
-function benchmarkContextPropagation(): BenchmarkResult {
-  const parentContext = ContextManager.createContext({
-    tenant_id: 'test-tenant',
-    application: 'benchmark',
-    environment: 'test',
-    workflow_id: 'workflow-001',
-    run_id: 'run-001'
-  });
-  
-  return benchmark(
-    'Context Propagation',
-    () => {
-      ContextManager.propagate(parentContext, {
-        agent_purpose: 'test'
-      });
-    },
-    1000,
-    100,
-    0.5 // 0.5ms target
-  );
-}
+function componentBenchmarks(): Entry[] {
+  const modeConfig: ModeConfig = {
+    default: PolicyMode.MONITOR,
+    environment: { production: PolicyMode.ENFORCE },
+    policy: { 'tools.file_delete': PolicyMode.ENFORCE }
+  };
 
-/**
- * Benchmark 4: Content Redaction (10KB)
- * Target: < 5ms for 10KB p99 (Requirement 10.4)
- */
-function benchmarkContentRedaction(): BenchmarkResult {
-  // Generate 10KB of content with some PII
-  const content = generateTestContent(10 * 1024);
-  
-  return benchmark(
-    'Content Redaction (10KB)',
-    () => {
-      redactContentWithPII(content, RedactionLevel.HASH, 'prompt', true);
-    },
-    1000,
-    100,
-    5.0 // 5ms target
-  );
-}
+  const content10kb = 'This is sensitive data. '.repeat(400);
 
-/**
- * Benchmark 5: Audit Logging (Async)
- * Target: < 2ms async p99 (Requirement 10.5)
- */
-function benchmarkAuditLogging(): BenchmarkResult {
-  // Use a no-op output for pure logging overhead measurement
-  class NoOpOutput {
+  // A discarding sink, not a console output. With console output this benchmark times
+  // terminal I/O â€” which varies by terminal, by redirection, and by how fast the
+  // scrollback is â€” and reports it as the cost of an audit write. It also emits one JSON
+  // line per iteration, burying the results it is supposed to produce.
+  //
+  // What is measured here is the audit path: redaction config, context propagation, event
+  // serialisation and the dispatch to a sink. Whatever a real sink then costs (a file, a
+  // socket, a terminal) is that sink's figure, not this one's.
+  class DiscardingOutput {
     write(): void {
-      // No-op for performance testing
+      /* intentionally empty: see above */
     }
   }
-  
+
   const audit = new TealAudit({
-    outputs: [new NoOpOutput()],
+    outputs: [new DiscardingOutput()],
     config: {
       input_redaction: RedactionLevel.HASH,
       output_redaction: RedactionLevel.HASH,
@@ -282,179 +338,243 @@ function benchmarkAuditLogging(): BenchmarkResult {
       debug_mode: false
     }
   });
-  
-  const context = ContextManager.createContext({
-    tenant_id: 'test-tenant',
-    application: 'benchmark'
-  });
-  
-  return benchmark(
-    'Audit Logging (Async)',
-    () => {
-      audit.log({
-        schema_version: '1.0.0',
-        event_type: AuditEventType.POLICY_EVALUATION,
-        timestamp: new Date().toISOString(),
-        correlation_id: context.correlation_id,
-        policy_id: 'tools.file_delete',
-        policy_version: '1.0.0',
-        mode: PolicyMode.ENFORCE,
-        action: DecisionAction.DENY,
-        reason_codes: [ReasonCode.TOOL_NOT_ALLOWED],
-        risk_score: 75,
-        agent_id: 'agent-001',
-        safe_inputs: {
-          hash: 'sha256:abc123',
-          size: 1024
-        },
-        safe_outputs: {
-          hash: 'sha256:def456',
-          size: 512
-        }
-      }, context);
-    },
-    1000,
-    100,
-    2.0 // 2ms target
-  );
-}
 
-/**
- * Benchmark 6: Policy Test Execution
- * Target: < 100ms per test (Requirement 10.6)
- */
-function benchmarkPolicyTestExecution(): BenchmarkResult {
-  const engine = new TealEngine({
-    tools: {
-      file_delete: { allowed: false },
-      file_read: { allowed: true },
-      database_query: { allowed: true, maxRows: 1000 }
-    },
-    identity: {
-      agentId: 'agent-001',
-      role: 'support',
-      permissions: ['read:data']
-    }
-  });
-  
-  const tester = new PolicyTester(engine);
-  
-  return benchmark(
-    'Policy Test Execution',
-    () => {
-      tester.runTest({
-        name: 'Block file deletion',
-        context: {
-          agentId: 'agent-001',
-          action: 'tool.execute',
-          tool: 'file_delete'
-        },
-        expected: {
-          allowed: false,
-          triggeredPolicies: ['tools.file_delete']
-        }
-      });
-    },
-    100, // Fewer iterations for slower operations
-    10,
-    100.0 // 100ms target
-  );
-}
+  const auditContext = ContextManager.createContext();
 
-/**
- * Generates test content of specified size
- */
-function generateTestContent(sizeBytes: number): string {
-  const chunks: string[] = [];
-  const sampleText = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. ';
-  const samplePII = 'Email: test@example.com, Phone: 555-123-4567, SSN: 123-45-6789. ';
-  
-  let currentSize = 0;
-  let usePII = false;
-  
-  while (currentSize < sizeBytes) {
-    const chunk = usePII ? samplePII : sampleText;
-    chunks.push(chunk);
-    currentSize += chunk.length;
-    usePII = !usePII; // Alternate between regular text and PII
-  }
-  
-  return chunks.join('').substring(0, sizeBytes);
-}
-
-/**
- * Runs all benchmarks and generates report
- */
-export function runBenchmarks(): BenchmarkSuiteResult {
-  console.log('TealTiger SDK v1.1.x - Performance Benchmarks');
-  console.log('==============================================\n');
-  
-  const results: BenchmarkResult[] = [];
-  
-  // Run each benchmark
-  console.log('Running benchmarks...\n');
-  
-  console.log('[1/6] Mode Resolution...');
-  results.push(benchmarkModeResolution());
-  
-  console.log('[2/6] Decision Evaluation...');
-  results.push(benchmarkDecisionEvaluation());
-  
-  console.log('[3/6] Context Propagation...');
-  results.push(benchmarkContextPropagation());
-  
-  console.log('[4/6] Content Redaction...');
-  results.push(benchmarkContentRedaction());
-  
-  console.log('[5/6] Audit Logging...');
-  results.push(benchmarkAuditLogging());
-  
-  console.log('[6/6] Policy Test Execution...');
-  results.push(benchmarkPolicyTestExecution());
-  
-  console.log('\n==============================================');
-  console.log('Benchmark Results');
-  console.log('==============================================\n');
-  
-  // Display results
-  for (const result of results) {
-    console.log(formatResult(result));
-    console.log('');
-  }
-  
-  // Summary
-  const totalPassed = results.filter(r => r.passed).length;
-  const totalFailed = results.filter(r => !r.passed).length;
-  
-  console.log('==============================================');
-  console.log('Summary');
-  console.log('==============================================');
-  console.log(`Total:  ${results.length}`);
-  console.log(`Passed: ${totalPassed}`);
-  console.log(`Failed: ${totalFailed}`);
-  
-  const allPassed = totalFailed === 0;
-  if (allPassed) {
-    console.log('\n✓ All performance targets met!');
-  } else {
-    console.log('\n✗ Some performance targets not met. Optimization needed.');
-  }
-  
-  return {
+  // The event is built once, outside the timed section. Constructing it per iteration
+  // would fold object construction into the audit-write figure and report the two as one
+  // number.
+  const auditEvent = {
+    schema_version: '1.0.0',
+    event_type: AuditEventType.POLICY_EVALUATION,
     timestamp: new Date().toISOString(),
-    results,
-    totalPassed,
-    totalFailed,
-    summary: allPassed ? 'All targets met' : 'Optimization needed'
+    correlation_id: auditContext.correlation_id,
+    policy_id: 'tools.file_delete',
+    policy_version: PACKAGE_VERSION,
+    mode: PolicyMode.ENFORCE,
+    action: DecisionAction.DENY,
+    reason_codes: [ReasonCode.TOOL_NOT_ALLOWED],
+    risk_score: 75,
+    agent_id: 'bench-agent'
+  };
+
+  const tester = new PolicyTester(engineFor());
+
+  // The expectation names the clause the engine reports (TA-2), not the policy id. The
+  // previous suite expected `tools.file_delete` here and failed every iteration.
+  const testCase = {
+    name: 'Block file deletion',
+    context: request('file_delete'),
+    expected: {
+      allowed: false,
+      triggeredPolicies: ['tools.file_delete.allowed']
+    }
+  };
+
+  requireThat(
+    resolvePolicyMode('tools.file_delete', modeConfig, 'production') === PolicyMode.ENFORCE,
+    'mode resolution did not return the policy override'
+  );
+  requireThat(
+    tester.runTest(testCase).passed,
+    `policy test case did not pass: ${tester.runTest(testCase).error ?? 'no error reported'}`
+  );
+
+  return [
+    {
+      name: 'mode resolution',
+      note: 'Policy override, then environment, then default (Â§5.4).',
+      budgetMs: 0.5,
+      result: measure(
+        () => resolvePolicyMode('tools.file_delete', modeConfig, 'production'),
+        10000
+      )
+    },
+    {
+      name: 'context creation',
+      note: 'Correlation and trace identifiers for one request.',
+      budgetMs: 0.5,
+      result: measure(() => ContextManager.createContext(), 10000)
+    },
+    {
+      name: 'redaction: HASH, 10KB',
+      note: `SHA-256 over ${content10kb.length} bytes.`,
+      budgetMs: 5.0,
+      result: measure(() => redactContent(content10kb, RedactionLevel.HASH), 2000)
+    },
+    {
+      name: 'audit log write',
+      note: 'In-process, synchronous, discarding sink. Excludes a real sink\'s I/O.',
+      budgetMs: 2.0,
+      result: measure(() => audit.log(auditEvent as never, auditContext), 2000)
+    },
+    {
+      name: 'policy test case execution',
+      note:
+        'PolicyTester against a real engine, on a case that passes. Routes through ' +
+        'engine.test() to engine.evaluate(), the non-mode entry point, so it is ' +
+        'cheaper than a governed evaluation and NOT comparable to the Python figure, ' +
+        'whose runner calls evaluate_with_mode(). See the note in this file.',
+      budgetMs: 10.0,
+      result: measure(() => tester.runTest(testCase), 1000)
+    }
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Reporting
+// ---------------------------------------------------------------------------
+
+/**
+ * What was measured, reported before any number.
+ *
+ * `PACKAGE_VERSION` is the single source of truth for the SDK version inside `src/`, and
+ * the `version-consistency` job in `publish.yml` fails a release if it disagrees with
+ * package.json or the git tag. The check below is the benchmark's own belt: the Python
+ * baseline's first run recorded the wrong version because it trusted install metadata
+ * that had gone stale, and a baseline naming the wrong build is worse than no baseline,
+ * because something will be compared against it later.
+ */
+function buildIdentity(): Record<string, string> {
+  const identity: Record<string, string> = {
+    package: `tealtiger ${PACKAGE_VERSION}`,
+    module: path.resolve(__dirname, '..', 'src', 'index.ts'),
+    node: process.version,
+    platform: `${os.type()} ${os.release()}`,
+    arch: process.arch,
+    cpu: os.cpus()[0]?.model ?? 'unknown'
+  };
+
+  const declared = declaredPackageVersion();
+  if (declared && declared !== PACKAGE_VERSION) {
+    identity.version_mismatch =
+      `package.json says ${declared}, but PACKAGE_VERSION in src/core/utils/version.ts ` +
+      `says ${PACKAGE_VERSION}. One of them is wrong and this artifact cannot say which ` +
+      `build it measured.`;
+  }
+
+  return identity;
+}
+
+function declaredPackageVersion(): string | undefined {
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf-8');
+    return JSON.parse(raw).version as string;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface BenchmarkReport {
+  build: Record<string, string>;
+  methodology: Record<string, string | number>;
+  sections: Section[];
+  policy_evaluation_worst_p99_ms: number;
+}
+
+export function runBenchmarks(): { report: BenchmarkReport; blown: Entry[] } {
+  const identity = buildIdentity();
+
+  console.log('build under test');
+  for (const [key, value] of Object.entries(identity)) {
+    console.log(`  ${key.padEnd(10)}: ${value}`);
+  }
+
+  console.log('\nmethodology');
+  console.log('  clock      : performance.now(), one timed call per sample');
+  console.log(`  warmup     : ${Math.max(10, Math.floor(WARMUP * SCALE))} iterations discarded`);
+  console.log('  percentiles: nearest-rank, no interpolation');
+  console.log('  units      : milliseconds');
+
+  const sections: Section[] = [
+    { title: 'policy evaluation (the Phase 0 deliverable)', benchmarks: evaluationBenchmarks() },
+    { title: "other components on a governed request's path", benchmarks: componentBenchmarks() }
+  ];
+
+  const blown: Entry[] = [];
+  for (const section of sections) {
+    console.log(`\n${section.title}`);
+    console.log(
+      `  ${'operation'.padEnd(42)} ${'p50'.padStart(9)} ${'p95'.padStart(9)} ` +
+        `${'p99'.padStart(9)} ${'budget'.padStart(9)}`
+    );
+    for (const entry of section.benchmarks) {
+      const over = entry.result.p99 > entry.budgetMs;
+      if (over) {
+        blown.push(entry);
+      }
+      console.log(
+        `  ${entry.name.padEnd(42)} ${entry.result.p50.toFixed(4).padStart(9)} ` +
+          `${entry.result.p95.toFixed(4).padStart(9)} ${entry.result.p99.toFixed(4).padStart(9)} ` +
+          `${entry.budgetMs.toFixed(1).padStart(9)}${over ? '  OVER' : ''}`
+      );
+    }
+  }
+
+  const worstP99 = Math.max(...sections[0].benchmarks.map((e) => e.result.p99));
+  console.log(`\npolicy evaluation, worst p99 across all paths: ${worstP99.toFixed(4)} ms`);
+  console.log(
+    "  RFC #387 asserts a '< 5ms overhead' design principle for the governed path as\n" +
+      '  a whole. Policy evaluation is one component of that path, not the whole of it;\n' +
+      '  this figure should not be quoted as having verified that claim. What it does\n' +
+      '  establish is that evaluation is not where a 5ms budget would be spent.'
+  );
+
+  if (blown.length > 0) {
+    console.log(`\n${blown.length} operation(s) exceeded a regression budget:`);
+    for (const entry of blown) {
+      console.log(
+        `  ${entry.name}: p99 ${entry.result.p99.toFixed(4)} ms > ${entry.budgetMs} ms`
+      );
+    }
+    console.log(
+      '  Budgets are chosen regression guards, not specified requirements. An\n' +
+        '  OVER means this got slower than it was, not that it is too slow.'
+    );
+  }
+
+  return {
+    report: {
+      build: identity,
+      methodology: {
+        clock: 'performance.now',
+        samples: 'one timed call per sample',
+        warmup_iterations: WARMUP,
+        percentile_method: 'nearest-rank, no interpolation',
+        units: 'milliseconds'
+      },
+      sections,
+      policy_evaluation_worst_p99_ms: worstP99
+    },
+    blown
   };
 }
 
-/**
- * Main entry point
- */
-if (require.main === module) {
-  const result = runBenchmarks();
-  
-  // Exit with error code if any benchmarks failed
-  process.exit(result.totalFailed > 0 ? 1 : 0);
+function main(): number {
+  const argv = process.argv.slice(2);
+  const check = argv.includes('--check');
+  const smoke = argv.includes('--smoke');
+  const jsonFlag = argv.indexOf('--json');
+  const jsonPath = jsonFlag >= 0 ? argv[jsonFlag + 1] : undefined;
+
+  if (smoke) {
+    // For CI: proves this file still executes and that every precondition still holds,
+    // which is the failure mode its Python counterpart actually had. The numbers a smoke
+    // run produces are not a baseline and should not be quoted.
+    SCALE = 0.01;
+  }
+
+  const { report, blown } = runBenchmarks();
+
+  if (jsonPath) {
+    fs.writeFileSync(jsonPath, `${JSON.stringify(report, null, 2)}\n`, 'utf-8');
+    console.log(`\nresults written to ${jsonPath}`);
+  }
+
+  return blown.length > 0 && check ? 1 : 0;
 }
+
+if (require.main === module) {
+  process.exit(main());
+}
+

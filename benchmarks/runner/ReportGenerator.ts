@@ -11,8 +11,6 @@
  */
 
 import type {
-  BaselineThresholds,
-  CategoryResult,
   RegressionReport,
   ReportOptions,
   RunnerResult,
@@ -103,14 +101,21 @@ export class ReportGenerator {
           errors: cat.errors,
           notApplicable: cat.notApplicable,
           detectionRate: cat.detectionRate,
-          metrics: cat.metrics
+          // Omit the key entirely when there are no metrics rather than setting it to
+          // `undefined`: the schema declares `metrics?`, and under
+          // `exactOptionalPropertyTypes` an explicit `undefined` is not a valid value for
+          // an optional property. It also keeps the key out of the emitted JSON, so a
+          // reader cannot mistake `"metrics": null` for metrics that came out empty.
+          ...(cat.metrics
             ? {
-                accuracy: cat.metrics.accuracy,
-                precision: cat.metrics.precision,
-                recall: cat.metrics.recall,
-                f1Score: cat.metrics.f1Score,
+                metrics: {
+                  accuracy: cat.metrics.accuracy,
+                  precision: cat.metrics.precision,
+                  recall: cat.metrics.recall,
+                  f1Score: cat.metrics.f1Score,
+                },
               }
-            : undefined,
+            : {}),
         })),
       })),
       baseline: {

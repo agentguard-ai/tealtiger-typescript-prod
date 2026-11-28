@@ -36,12 +36,34 @@ jobs:
     
     - name: Run linter
       run: npm run lint
+
+    # Covers what `npm run build` does not: the build compiles `src/` only, so the
+    # benchmark suites and the conformance harness were never typechecked by
+    # anything. This target includes them.
+    - name: Typecheck everything outside the build
+      run: npm run typecheck
     
     - name: Run tests
       run: npm test
     
     - name: Build
       run: npm run build
+
+    # Execution, not linting. The Python SDK's equivalent benchmark imported a
+    # name that does not exist and had never run; linting would not have caught
+    # it, because an unresolvable import from an existing module is not a lint
+    # error. Only running the file proves it runs.
+    #
+    # This also re-checks every precondition the suite asserts before timing —
+    # that each evaluation path is still attributed to the clause its name
+    # claims, and that the policy test case still passes. A behavioural change
+    # that moved a decision to a different clause would fail here rather than
+    # being quietly reported as a latency change.
+    #
+    # --smoke keeps it to about a second. The numbers it prints are not a
+    # baseline; the recorded baselines under benchmarks/baselines/ are.
+    - name: Check the benchmark still runs
+      run: npm run benchmark:smoke
     
     - name: Upload coverage to Codecov
       if: matrix.os == 'ubuntu-latest' && matrix.node-version == '18.x'

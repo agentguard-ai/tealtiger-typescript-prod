@@ -100,9 +100,11 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "benchmark": "ts-node benchmarks/performance.bench.ts",
+    "benchmark:smoke": "ts-node benchmarks/performance.bench.ts --smoke",
     "benchmark:run": "ts-node benchmarks/cli.ts",
-    "lint": "eslint src --ext .ts",
-    "lint:fix": "eslint src --ext .ts --fix",
+    "lint": "eslint src benchmarks conformance-harness.ts --ext .ts",
+    "typecheck": "tsc -p tsconfig.eslint.json",
+    "lint:fix": "eslint src benchmarks conformance-harness.ts --ext .ts --fix",
     "docs": "typedoc",
     "clean": "rimraf dist",
     "prepublishOnly": "echo skipping prepublish"
@@ -184,3 +186,5 @@
     "minimatch": "9.0.9"
   }
 }
+
+
