@@ -26,6 +26,7 @@ import type {
   ReliabilityEvent,
 } from './types';
 import { TransientError } from './types';
+import { monotonicNow } from '../core/utils/elapsed';
 
 // ── Default configs ──────────────────────────────────────────────
 
@@ -66,8 +67,35 @@ export class TealReliability implements TealModule {
   private readonly circuitConfig: CircuitBreakerConfig;
   private readonly circuits: Map<string, CircuitBreakerState> = new Map();
 
-  /** Overridable clock for testing */
+  /**
+   * Overridable wall clock. Its only use in this class is the `timestamp` on an
+   * emitted decision, which is published and must be a real point in time.
+   *
+   * Not for durations, and not for the circuit-breaker cooldown. See `monotonic`.
+   */
   now: () => number = () => Date.now();
+
+  /**
+   * Overridable monotonic clock, for every duration this class measures: the retry
+   * budget, the `elapsed_ms` on each reliability event, and the circuit-breaker
+   * cooldown. `lastFailureTime` holds a reading from this clock and is never
+   * published - unlike `TealCircuit`, which exposes its own `last_failure_time` as an
+   * ISO string and therefore keeps it on the wall clock.
+   *
+   * Two seams rather than one because this class asks its clock for both an instant
+   * and a duration, and no single source answers both correctly. A wall clock cannot
+   * measure a sub-millisecond duration — its resolution in Node is about a
+   * millisecond — and it can jump under an NTP correction, which can make a measured
+   * duration negative and a retry budget expire early or never. A monotonic reading
+   * cannot be published as a timestamp or compared against a stored one, because its
+   * origin is arbitrary and process-local.
+   *
+   * This file was missed by the audit that moved the rest of the SDK's durations onto
+   * the monotonic clock, because the subtraction here is of `this.now()` rather than of
+   * `Date.now()` directly. Conformance specification §3.6 applies regardless of the
+   * seam: implementations MUST NOT measure elapsed time with a wall-clock source.
+   */
+  monotonic: () => number = () => monotonicNow();
 
   /** Overridable sleep for testing */
   sleep: (ms: number) => Promise<void> = (ms) =>
@@ -139,11 +167,11 @@ export class TealReliability implements TealModule {
     }
 
     // 2. Retry loop
-    const startTime = this.now();
+    const startTime = this.monotonic();
     const maxAttempts = this.retryConfig.enabled ? this.retryConfig.maxAttempts : 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const elapsed = this.now() - startTime;
+      const elapsed = this.monotonic() - startTime;
       if (elapsed >= this.retryConfig.budgetMs) {
         events.push({
           type: 'retry',
@@ -195,7 +223,7 @@ export class TealReliability implements TealModule {
           type: 'retry',
           reason_code: ReasonCode.RETRY_TRANSIENT_FAILURE,
           attempt,
-          elapsed_ms: this.now() - startTime,
+          elapsed_ms: this.monotonic() - startTime,
           provider: prov,
         });
 
@@ -213,13 +241,13 @@ export class TealReliability implements TealModule {
         // Backoff before next attempt (skip if last attempt)
         if (attempt < maxAttempts) {
           const delay = this.computeBackoff(attempt);
-          const remainingBudget = this.retryConfig.budgetMs - (this.now() - startTime);
+          const remainingBudget = this.retryConfig.budgetMs - (this.monotonic() - startTime);
           if (delay >= remainingBudget) {
             events.push({
               type: 'retry',
               reason_code: ReasonCode.RETRY_BUDGET_EXCEEDED,
               attempt: attempt + 1,
-              elapsed_ms: this.now() - startTime,
+              elapsed_ms: this.monotonic() - startTime,
               provider: prov,
             });
             break;
@@ -237,7 +265,7 @@ export class TealReliability implements TealModule {
       events.push({
         type: 'retry',
         reason_code: ReasonCode.RETRY_BUDGET_EXCEEDED,
-        elapsed_ms: this.now() - startTime,
+        elapsed_ms: this.monotonic() - startTime,
         provider: prov,
       });
     }
@@ -254,7 +282,7 @@ export class TealReliability implements TealModule {
 
     // Check if OPEN should transition to HALF_OPEN
     if (cb.state === 'OPEN') {
-      const elapsed = this.now() - cb.lastFailureTime;
+      const elapsed = this.monotonic() - cb.lastFailureTime;
       if (elapsed >= this.circuitConfig.cooldownMs) {
         cb.state = 'HALF_OPEN';
         cb.halfOpenSuccesses = 0;
@@ -400,13 +428,13 @@ export class TealReliability implements TealModule {
     if (cb.state === 'HALF_OPEN') {
       // Probe failed → back to OPEN
       cb.state = 'OPEN';
-      cb.lastFailureTime = this.now();
+      cb.lastFailureTime = this.monotonic();
       cb.halfOpenSuccesses = 0;
       return;
     }
 
     cb.failureCount++;
-    cb.lastFailureTime = this.now();
+    cb.lastFailureTime = this.monotonic();
 
     if (cb.failureCount >= this.circuitConfig.failureThreshold) {
       cb.state = 'OPEN';
