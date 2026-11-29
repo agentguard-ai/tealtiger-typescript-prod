@@ -555,6 +555,8 @@ export class TealMonitor {
   private calculateRequestRate(events: MonitoringEvent[]): number {
     if (events.length === 0) return 0;
 
+    // Wall-clock on purpose: the span is measured against the stored timestamp of the
+    // oldest retained event, which is a Date. See src/core/utils/elapsed.ts.
     const timeSpan = Date.now() - events[0].timestamp.getTime();
     const minutes = timeSpan / (60 * 1000);
 

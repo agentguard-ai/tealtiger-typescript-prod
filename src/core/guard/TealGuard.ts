@@ -17,6 +17,7 @@ import { DecisionAction, ReasonCode, PolicyMode } from '../engine/types';
 import { ExecutionContext } from '../context/ExecutionContext';
 import { ContextManager } from '../context/ContextManager';
 import { getComponentVersionsWithGuard } from '../utils/version';
+import { elapsedMsSince, monotonicNow } from '../utils/elapsed';
 import {
   GuardrailEngine,
   GuardrailEngineOptions,
@@ -156,7 +157,7 @@ export class TealGuard {
    * @returns Decision object with action, reason_codes, risk_score, and metadata
    */
   async check(input: any, context?: ExecutionContext): Promise<Decision> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
 
     // Ensure we have a valid ExecutionContext
     const executionContext = context || ContextManager.createContext();
@@ -173,7 +174,7 @@ export class TealGuard {
           correlation_id: executionContext.correlation_id,
           metadata: {
             ...cached.metadata,
-            evaluation_time_ms: Date.now() - startTime,
+            evaluation_time_ms: elapsedMsSince(startTime),
             cache_hit: true
           }
         };
@@ -213,7 +214,7 @@ export class TealGuard {
       policyDecision = this.engine.evaluateWithMode(requestContext, executionContext);
     }
 
-    const executionTime = Date.now() - startTime;
+    const executionTime = elapsedMsSince(startTime);
 
     // Determine overall action based on guardrail and policy results
     const passed = guardrailResults.passed && (policyDecision?.action === DecisionAction.ALLOW || !policyDecision);

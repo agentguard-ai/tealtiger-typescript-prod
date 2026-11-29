@@ -10,6 +10,7 @@
  */
 
 import type { PipelineHooks } from './types';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 export class HookRunner {
   private readonly hooks: PipelineHooks;
@@ -36,7 +37,7 @@ export class HookRunner {
       return;
     }
 
-    const start = Date.now();
+    const start = monotonicNow();
     try {
       await (hook as (...a: any[]) => void | Promise<void>)(...args);
     } catch (error) {
@@ -46,7 +47,7 @@ export class HookRunner {
         error instanceof Error ? error.message : error,
       );
     } finally {
-      const elapsed = Date.now() - start;
+      const elapsed = elapsedMsSince(start);
       this.totalHookTime += elapsed;
     }
   }

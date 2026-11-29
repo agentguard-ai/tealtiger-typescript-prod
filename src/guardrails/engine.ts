@@ -6,6 +6,7 @@
  */
 
 import { Guardrail, GuardrailResult } from './base';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 export interface GuardrailEngineOptions {
   parallelExecution?: boolean;
@@ -105,14 +106,14 @@ export class GuardrailEngine {
   }
 
   async execute(input: any, context: Record<string, any> = {}): Promise<GuardrailEngineResult> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     const enabledGuardrails = this.guardrails.filter((g) => g.enabled);
 
     if (enabledGuardrails.length === 0) {
       return new GuardrailEngineResult({
         passed: true,
         results: [],
-        executionTime: Date.now() - startTime,
+        executionTime: elapsedMsSince(startTime),
         guardrailsExecuted: 0,
       });
     }
@@ -125,7 +126,7 @@ export class GuardrailEngine {
       results = await this.executeSequential(enabledGuardrails, input, context);
     }
 
-    const executionTime = Date.now() - startTime;
+    const executionTime = elapsedMsSince(startTime);
 
     // Aggregate results
     const passed = results.every((r) => r.result?.passed ?? false);
@@ -182,7 +183,7 @@ export class GuardrailEngine {
     context: Record<string, any>
   ): Promise<GuardrailExecutionResult> {
     const guardrailName = guardrail.name;
-    const startTime = Date.now();
+    const startTime = monotonicNow();
 
     try {
       const timeoutPromise = new Promise<never>((_, reject) =>
@@ -195,7 +196,7 @@ export class GuardrailEngine {
       return {
         guardrailName,
         result,
-        executionTime: Date.now() - startTime,
+        executionTime: elapsedMsSince(startTime),
         error: null,
       };
     } catch (error) {
@@ -211,7 +212,7 @@ export class GuardrailEngine {
             reason: `Guardrail execution failed: ${errorMessage}`,
             riskScore: 100,
           }),
-          executionTime: Date.now() - startTime,
+          executionTime: elapsedMsSince(startTime),
           error: errorMessage,
         };
       } else {

@@ -17,6 +17,7 @@ import type {
 import { PipelineStage, ACTION_SEVERITY } from './types';
 import type { ModuleEvalDetail } from './types';
 import { ModuleTimeoutError } from './errors';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 // ── Result Interfaces ────────────────────────────────────────────
 
@@ -89,7 +90,7 @@ export class StageEvaluator {
     ctx: ModuleContext,
     policy: unknown,
   ): Promise<StageEvaluationResult> {
-    const stageStart = Date.now();
+    const stageStart = monotonicNow();
 
     // No modules registered → pass-through (ALLOW)
     if (modules.length === 0) {
@@ -97,7 +98,7 @@ export class StageEvaluator {
         action: 'ALLOW',
         reason_codes: [],
         module_details: [],
-        latency_ms: Date.now() - stageStart,
+        latency_ms: elapsedMsSince(stageStart),
       };
     }
 
@@ -144,7 +145,7 @@ export class StageEvaluator {
       action: merged.action,
       reason_codes: merged.reason_codes,
       module_details,
-      latency_ms: Date.now() - stageStart,
+      latency_ms: elapsedMsSince(stageStart),
     };
   }
 
@@ -158,7 +159,7 @@ export class StageEvaluator {
     ctx: ModuleContext,
     policy: unknown,
   ): Promise<ModuleResultWithMeta> {
-    const start = Date.now();
+    const start = monotonicNow();
 
     try {
       const result = await this.withTimeout(
@@ -168,11 +169,11 @@ export class StageEvaluator {
       return {
         name: mod.name,
         version: mod.version,
-        latency_ms: Date.now() - start,
+        latency_ms: elapsedMsSince(start),
         result,
       };
     } catch (error: unknown) {
-      const latency_ms = Date.now() - start;
+      const latency_ms = elapsedMsSince(start);
       const errorMessage =
         error instanceof Error ? error.message : String(error);
 

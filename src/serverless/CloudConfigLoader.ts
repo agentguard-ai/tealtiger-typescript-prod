@@ -12,6 +12,7 @@
  */
 
 import { ConfigCache, getConfigCache } from './ConfigCache';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 /**
  * Cloud storage provider
@@ -130,7 +131,7 @@ export class CloudConfigLoader {
   public async loadConfig<T = any>(
     config: CloudStorageConfig
   ): Promise<ConfigLoadResult<T>> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     const cacheKey = this.generateCacheKey(config);
     let fromCache = false;
     
@@ -145,7 +146,7 @@ export class CloudConfigLoader {
         return this.loadFromCloud<T>(config);
       });
       
-      const loadTime = Date.now() - startTime;
+      const loadTime = elapsedMsSince(startTime);
       
       return {
         config: cached,
@@ -158,7 +159,7 @@ export class CloudConfigLoader {
     
     // Load directly without cache
     const loaded = await this.loadFromCloud<T>(config);
-    const loadTime = Date.now() - startTime;
+    const loadTime = elapsedMsSince(startTime);
     
     return {
       config: loaded,

@@ -29,6 +29,7 @@ import { PolicyCache } from './PolicyCache';
 import { PolicyValidator } from './PolicyValidator';
 import { ModeResolver } from './ModeResolver';
 import { getComponentVersions, getPackageVersion } from '../utils/version';
+import { elapsedMsSince, monotonicNow } from '../utils/elapsed';
 import { ExecutionContext } from '../context/ExecutionContext';
 import { ContextManager } from '../context/ContextManager';
 
@@ -188,7 +189,13 @@ export class TealEngine {
    * ```
    */
   public evaluate(context: RequestContext): PolicyEvaluationResult {
-    const startTime = Date.now();
+    // Monotonic, not `Date.now()`. Evaluation takes a few microseconds and Node's
+    // wall clock has about a millisecond of resolution, so `evaluationTime` and
+    // `evaluation_time_ms` reported 0 for almost every decision and the occasional 1
+    // was a clock tick rather than a slow evaluation. Conformance specification §3.6
+    // forbids measuring elapsed time with a wall-clock source. See
+    // `src/core/utils/elapsed.ts`.
+    const startTime = monotonicNow();
 
     // Check cache first
     const cacheKey = this.cache.generateKey(context);
@@ -211,7 +218,7 @@ export class TealEngine {
       ...result,
       metadata: {
         ...result.metadata,
-        evaluationTime: Date.now() - startTime,
+        evaluationTime: elapsedMsSince(startTime),
         cacheHit: false,
         engine: `TealEngine v${TealEngine.VERSION}`,
       },
@@ -247,7 +254,7 @@ export class TealEngine {
     context: RequestContext,
     executionContext?: ExecutionContext
   ): Decision {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
 
     // Ensure we have an execution context with correlation_id
     const execContext = executionContext || ContextManager.createContext();
@@ -266,7 +273,7 @@ export class TealEngine {
     // REPORT_ONLY mode: Always allow without evaluating policies
     if (effectiveMode === PolicyMode.REPORT_ONLY) {
       const metadata: Record<string, any> = {
-        evaluation_time_ms: Date.now() - startTime,
+        evaluation_time_ms: elapsedMsSince(startTime),
         cache_hit: false,
         triggered_policies: [],
         evaluation_performed: false
@@ -313,7 +320,7 @@ export class TealEngine {
     // MONITOR mode: Always allow but log violations
     if (effectiveMode === PolicyMode.MONITOR) {
       const metadata: Record<string, any> = {
-        evaluation_time_ms: Date.now() - startTime,
+        evaluation_time_ms: elapsedMsSince(startTime),
         cache_hit: false,
         triggered_policies: evalResult.triggeredPolicies,
         evaluation_performed: true
@@ -356,7 +363,7 @@ export class TealEngine {
     // ENFORCE mode: Block violations, allow compliant requests
     if (effectiveMode === PolicyMode.ENFORCE) {
       const metadata: Record<string, any> = {
-        evaluation_time_ms: Date.now() - startTime,
+        evaluation_time_ms: elapsedMsSince(startTime),
         cache_hit: false,
         triggered_policies: evalResult.triggeredPolicies,
         evaluation_performed: true

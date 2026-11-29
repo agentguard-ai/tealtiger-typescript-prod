@@ -10,6 +10,8 @@
  * Requirements: 1.4, 1.8, 1.10
  */
 
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
+
 /**
  * Connection pool configuration
  */
@@ -119,7 +121,8 @@ export class ColdStartOptimizer {
   private initPromise?: Promise<void>;
 
   private constructor(config: ConnectionPoolConfig = {}) {
-    this.startTime = Date.now();
+    // Monotonic: the only reader is the coldStartTime duration below.
+    this.startTime = monotonicNow();
     this.poolConfig = {
       maxConnections: config.maxConnections ?? 10,
       idleTimeout: config.idleTimeout ?? 300000, // 5 minutes
@@ -171,23 +174,23 @@ export class ColdStartOptimizer {
       return this.initPromise;
     }
 
-    const initStart = Date.now();
+    const initStart = monotonicNow();
     
     this.initPromise = (async () => {
       // Load configuration from environment
-      const configStart = Date.now();
+      const configStart = monotonicNow();
       await this.loadEnvironmentConfig();
-      this.metrics.configLoadTime = Date.now() - configStart;
+      this.metrics.configLoadTime = elapsedMsSince(configStart);
       
       // Setup connection pool if enabled
       if (this.poolConfig.enabled) {
-        const poolStart = Date.now();
+        const poolStart = monotonicNow();
         await this.setupConnectionPool();
-        this.metrics.poolSetupTime = Date.now() - poolStart;
+        this.metrics.poolSetupTime = elapsedMsSince(poolStart);
       }
       
-      this.metrics.initTime = Date.now() - initStart;
-      this.metrics.coldStartTime = Date.now() - this.startTime;
+      this.metrics.initTime = elapsedMsSince(initStart);
+      this.metrics.coldStartTime = elapsedMsSince(this.startTime);
       this.initialized = true;
     })();
 
@@ -440,7 +443,7 @@ export class PerformanceMeasurement {
    * @returns Start time
    */
   public start(): number {
-    return Date.now();
+    return monotonicNow();
   }
 
   /**
@@ -450,7 +453,7 @@ export class PerformanceMeasurement {
    * @param startTime - Start time from start()
    */
   public end(name: string, startTime: number): number {
-    const duration = Date.now() - startTime;
+    const duration = elapsedMsSince(startTime);
     
     if (!this.measurements.has(name)) {
       this.measurements.set(name, []);

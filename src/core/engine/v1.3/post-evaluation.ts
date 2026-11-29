@@ -23,6 +23,7 @@ import type { ResponseHookConfig, SIEMExportConfig } from './soc-types';
 import { SIEMExporter } from './siem-exporter';
 import { OTelGovernanceEmitter } from './otel-emitter';
 import { ResponseHookManager } from './response-hooks';
+import { elapsedMsSince, monotonicNow } from '../../utils/elapsed';
 
 // ── Pipeline Step Interfaces ─────────────────────────────────────
 
@@ -143,7 +144,7 @@ export class PostEvaluationPipeline {
     context: GovernanceContext,
     evaluationDuration_ms: number = 0,
   ): Promise<PostEvaluationResult> {
-    const pipelineStart = Date.now();
+    const pipelineStart = monotonicNow();
     const steps: PipelineStepResult[] = [];
 
     // 1. TealProof: append decision hash to Merkle tree
@@ -192,7 +193,7 @@ export class PostEvaluationPipeline {
 
     return {
       steps,
-      total_duration_ms: Date.now() - pipelineStart,
+      total_duration_ms: elapsedMsSince(pipelineStart),
     };
   }
 
@@ -227,20 +228,20 @@ export class PostEvaluationPipeline {
     stepName: string,
     fn: () => Promise<void>,
   ): Promise<PipelineStepResult> {
-    const start = Date.now();
+    const start = monotonicNow();
     try {
       await fn();
       return {
         step: stepName,
         success: true,
-        duration_ms: Date.now() - start,
+        duration_ms: elapsedMsSince(start),
       };
     } catch (err) {
       return {
         step: stepName,
         success: false,
         error: err instanceof Error ? err.message : String(err),
-        duration_ms: Date.now() - start,
+        duration_ms: elapsedMsSince(start),
       };
     }
   }
