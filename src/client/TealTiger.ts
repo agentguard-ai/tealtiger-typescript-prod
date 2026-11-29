@@ -21,6 +21,7 @@ import { Configuration } from '../config/Configuration';
 import { validateToolName, validateToolParameters, sanitizeParameters } from '../utils/validation';
 import { TealTigerValidationError } from '../utils/errors';
 import { TealTigerErrorCode } from '../types';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 /**
  * Main TealTiger SDK client class
@@ -59,7 +60,7 @@ export class TealTiger {
     context?: SecurityContext,
     toolExecutor?: (toolName: string, params: ToolParameters) => Promise<T>
   ): Promise<ToolExecutionResult<T>> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     
     try {
       // Validate inputs
@@ -91,7 +92,7 @@ export class TealTiger {
       }
 
       const decision = evaluationResponse.decision;
-      this.updateStatistics(decision, Date.now() - startTime);
+      this.updateStatistics(decision, elapsedMsSince(startTime));
 
       // Handle security decision
       switch (decision.action) {

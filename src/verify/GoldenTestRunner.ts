@@ -13,6 +13,7 @@ import type {
   GoldenTestReport,
   GoldenTestResult,
 } from './types';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 export type EvaluateFn = (
   input: Record<string, unknown>,
@@ -30,13 +31,13 @@ export class GoldenTestRunner {
    * Run an array of golden test cases and return a report.
    */
   async run(testCases: GoldenTestCase[]): Promise<GoldenTestReport> {
-    const overallStart = Date.now();
+    const overallStart = monotonicNow();
     const results: GoldenTestResult[] = [];
     let passed = 0;
     let failed = 0;
 
     for (const tc of testCases) {
-      const start = Date.now();
+      const start = monotonicNow();
       let actual: { action: string; reason_codes: string[] } | undefined;
       let testPassed = false;
       let failureReason: string | undefined;
@@ -63,7 +64,7 @@ export class GoldenTestRunner {
         failureReason = `Evaluation error: ${err instanceof Error ? err.message : String(err)}`;
       }
 
-      const durationMs = Date.now() - start;
+      const durationMs = elapsedMsSince(start);
 
       if (testPassed) {
         passed++;
@@ -86,7 +87,7 @@ export class GoldenTestRunner {
       passed,
       failed,
       results,
-      duration_ms: Date.now() - overallStart,
+      duration_ms: elapsedMsSince(overallStart),
     };
   }
 

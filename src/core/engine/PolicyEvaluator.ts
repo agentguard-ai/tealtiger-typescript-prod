@@ -22,6 +22,7 @@ import {
   PolicyEvaluationResult,
   RequestContext,
 } from './types';
+import { elapsedMsSince, monotonicNow } from '../utils/elapsed';
 
 /**
  * PolicyEvaluator - Evaluates requests against policies
@@ -83,7 +84,7 @@ export class PolicyEvaluator {
    */
   public evaluate(context: RequestContext, policies: TealPolicy): PolicyEvaluationResult {
     const results: PolicyEvaluationResult[] = [];
-    const startTime = Date.now();
+    const startTime = monotonicNow();
 
     // 1. Check tool policies
     //
@@ -151,7 +152,7 @@ export class PolicyEvaluator {
       ...aggregated,
       metadata: {
         ...aggregated.metadata,
-        evaluationTime: Date.now() - startTime,
+        evaluationTime: elapsedMsSince(startTime),
         policiesEvaluated: results.length,
       },
     };

@@ -170,6 +170,14 @@ export interface PipelineResult {
 /**
  * Detailed timing breakdown of pipeline execution.
  * All timestamps are Unix milliseconds.
+ *
+ * These are *instants*, recorded from the wall clock so they can be correlated against
+ * logs and traces. Do not subtract two of them to obtain a stage duration: Node's wall
+ * clock has about a millisecond of resolution, so a stage taking tens of microseconds
+ * appears to take zero, and an NTP correction between the two readings can make the
+ * difference negative. The fields that *are* durations — `total_latency_ms` on the
+ * result, `hook_time_ms` here, and `latency_ms` on each stage decision — are measured
+ * with a monotonic clock, per conformance specification §3.6.
  */
 export interface PipelineTimingMetadata {
   /** Timestamp when the pipeline received the request */

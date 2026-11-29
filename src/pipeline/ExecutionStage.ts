@@ -12,6 +12,7 @@
 
 import type { ObserveProxy } from '../observe/types';
 import type { PipelineRequest, ExecutionResult, ExecutionMetadata } from './types';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 /**
  * The ExecutionStage forwards requests to the LLM provider through the
@@ -37,7 +38,7 @@ export class ExecutionStage {
    *   as the default OpenAI-compatible call pattern.
    */
   async execute(request: PipelineRequest): Promise<ExecutionResult> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
 
     try {
       // Get cost snapshot before the call
@@ -46,7 +47,7 @@ export class ExecutionStage {
       // Determine call method and arguments from payload
       const response = await this.invokeProvider(request.payload);
 
-      const latencyMs = Date.now() - startTime;
+      const latencyMs = elapsedMsSince(startTime);
 
       // Extract metadata from response and cost accumulator
       const metadata = this.extractMetadata(response, latencyMs, costBefore);

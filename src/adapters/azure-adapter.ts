@@ -12,6 +12,7 @@
 
 import { BaseGovernanceAdapter, PlatformDecision } from './GovernanceAdapter';
 import type { GovernanceRequest } from '../core/engine/v1.3/types';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 // ── Azure-Specific Types ─────────────────────────────────────────
 
@@ -210,7 +211,7 @@ export class AzureAgentMiddleware extends BaseGovernanceAdapter {
     toolCall: AzureToolCall,
     agentContext?: AzureAgentContext
   ): Promise<AzureMiddlewareResult> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     const correlationId = generateCorrelationId();
 
     // Translate to GovernanceRequest
@@ -222,7 +223,7 @@ export class AzureAgentMiddleware extends BaseGovernanceAdapter {
     // Evaluate via TealEngine
     const decision = await this.evaluateViaEngine(governanceRequest);
 
-    const durationMs = Date.now() - startTime;
+    const durationMs = elapsedMsSince(startTime);
 
     // Build telemetry data
     const telemetry = this.buildTelemetry(
@@ -284,7 +285,7 @@ export class AzureAgentMiddleware extends BaseGovernanceAdapter {
     content: string,
     agentContext?: AzureAgentContext
   ): Promise<AzureMiddlewareResult> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     const correlationId = generateCorrelationId();
 
     const governanceRequest: GovernanceRequest = {
@@ -300,7 +301,7 @@ export class AzureAgentMiddleware extends BaseGovernanceAdapter {
     };
 
     const decision = await this.evaluateViaEngine(governanceRequest);
-    const durationMs = Date.now() - startTime;
+    const durationMs = elapsedMsSince(startTime);
 
     const telemetry: AzureTelemetryData = {
       customDimensions: {

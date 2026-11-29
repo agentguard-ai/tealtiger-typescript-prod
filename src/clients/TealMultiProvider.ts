@@ -9,6 +9,7 @@ import { TealAnthropic } from './TealAnthropic';
 import { GuardrailEngineResult } from '../guardrails';
 import { CostRecord } from '../cost/types';
 import { BudgetEnforcementResult } from '../cost/BudgetManager';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 /**
  * Supported provider types
@@ -288,7 +289,7 @@ export class TealMultiProvider {
     params: any,
     context: RequestContext = {}
   ): Promise<MultiProviderResponse> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     const attemptedProviders: string[] = [];
     let lastError: Error | null = null;
 
@@ -299,7 +300,7 @@ export class TealMultiProvider {
     // Try primary provider
     try {
       const response = await this.executeOnProvider(provider, method, params);
-      this.recordSuccess(provider.name, Date.now() - startTime, response);
+      this.recordSuccess(provider.name, elapsedMsSince(startTime), response);
       
       return {
         provider: provider.name,
@@ -323,7 +324,7 @@ export class TealMultiProvider {
 
         try {
           const response = await this.executeOnProvider(fallbackProvider, method, params);
-          this.recordSuccess(fallbackProvider.name, Date.now() - startTime, response);
+          this.recordSuccess(fallbackProvider.name, elapsedMsSince(startTime), response);
           
           return {
             provider: fallbackProvider.name,

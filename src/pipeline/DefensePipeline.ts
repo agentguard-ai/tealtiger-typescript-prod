@@ -28,6 +28,7 @@ import { RemediationHandler } from './RemediationHandler';
 import { StageDecisionBuilder } from './StageDecisionBuilder';
 import { HookRunner } from './HookRunner';
 import { ModuleValidationError, PipelineConfigError } from './errors';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 // ── Module Status Type ───────────────────────────────────────────
 
@@ -106,8 +107,21 @@ export class DefensePipeline {
    * Flow: hooks → pre-stage → execution → post-stage → remediation → result
    */
   async execute(request: PipelineRequest): Promise<PipelineResult> {
-    // Record pipeline entry timestamp
+    // Two readings, because the two things asked of them are different.
+    //
+    // `pipelineEntry` is a wall-clock instant. It is published as
+    // `timing.pipeline_entry`, whose contract is a Unix millisecond timestamp, and a
+    // monotonic reading is not a Unix timestamp — its origin is arbitrary and
+    // process-local, so publishing one there would be meaningless to a consumer
+    // correlating against logs.
+    //
+    // `pipelineEntryMonotonic` is for `total_latency_ms`, which is a duration. Durations
+    // measured from a wall clock are wrong twice over: Node's wall clock has about a
+    // millisecond of resolution, and it can jump forwards or backwards under NTP
+    // correction, which can make a measured duration negative. Conformance
+    // specification §3.6 forbids measuring elapsed time with a wall-clock source.
     const pipelineEntry = Date.now();
+    const pipelineEntryMonotonic = monotonicNow();
 
     // Generate correlation_id if not provided
     const correlationId = request.correlation_id ?? randomUUID();
@@ -173,7 +187,7 @@ export class DefensePipeline {
         pre_decision: preDecision,
         post_decision: null,
         blocked_stage: Stage.PRE_EXECUTION,
-        total_latency_ms: Date.now() - pipelineEntry,
+        total_latency_ms: elapsedMsSince(pipelineEntryMonotonic),
         resample_count: 0,
         remediation_action: null,
         redacted: false,
@@ -210,7 +224,7 @@ export class DefensePipeline {
         pre_decision: preDecision,
         post_decision: null,
         blocked_stage: null,
-        total_latency_ms: Date.now() - pipelineEntry,
+        total_latency_ms: elapsedMsSince(pipelineEntryMonotonic),
         resample_count: 0,
         remediation_action: null,
         redacted: false,
@@ -268,7 +282,7 @@ export class DefensePipeline {
         ctx,
         decisions,
         timing,
-        pipelineEntry,
+        pipelineEntryMonotonic,
       );
     }
 
@@ -280,7 +294,7 @@ export class DefensePipeline {
       pre_decision: preDecision,
       post_decision: postDecision,
       blocked_stage: null,
-      total_latency_ms: Date.now() - pipelineEntry,
+      total_latency_ms: elapsedMsSince(pipelineEntryMonotonic),
       resample_count: 0,
       remediation_action: null,
       redacted: false,
@@ -331,7 +345,9 @@ export class DefensePipeline {
     ctx: ModuleContext,
     decisions: StageDecision[],
     timing: PipelineTimingMetadata,
-    pipelineEntry: number,
+    // The monotonic reading taken at pipeline entry, for 	otal_latency_ms. Not the
+    // 	iming.pipeline_entry wall-clock instant, which is already on 	iming.
+    pipelineEntryMonotonic: number,
   ): Promise<PipelineResult> {
     // Select remediation action from module metadata
     const action = this.remediationHandler.selectAction(postDecision.module_details);
@@ -364,7 +380,7 @@ export class DefensePipeline {
             pre_decision: preDecision,
             post_decision: postDecision,
             blocked_stage: null,
-            total_latency_ms: Date.now() - pipelineEntry,
+            total_latency_ms: elapsedMsSince(pipelineEntryMonotonic),
             resample_count: remediationResult.resampleCount,
             remediation_action: 'RESAMPLE' as RemediationAction,
             redacted: false,
@@ -382,7 +398,7 @@ export class DefensePipeline {
           pre_decision: preDecision,
           post_decision: postDecision,
           blocked_stage: Stage.POST_EXECUTION,
-          total_latency_ms: Date.now() - pipelineEntry,
+          total_latency_ms: elapsedMsSince(pipelineEntryMonotonic),
           resample_count: remediationResult.resampleCount,
           remediation_action: 'RESAMPLE' as RemediationAction,
           redacted: false,
@@ -411,7 +427,7 @@ export class DefensePipeline {
           pre_decision: preDecision,
           post_decision: postDecision,
           blocked_stage: null,
-          total_latency_ms: Date.now() - pipelineEntry,
+          total_latency_ms: elapsedMsSince(pipelineEntryMonotonic),
           resample_count: 0,
           remediation_action: 'REDACT' as RemediationAction,
           redacted: true,
@@ -432,7 +448,7 @@ export class DefensePipeline {
           pre_decision: preDecision,
           post_decision: postDecision,
           blocked_stage: Stage.POST_EXECUTION,
-          total_latency_ms: Date.now() - pipelineEntry,
+          total_latency_ms: elapsedMsSince(pipelineEntryMonotonic),
           resample_count: 0,
           remediation_action: 'DENY_RESPONSE' as RemediationAction,
           redacted: false,
