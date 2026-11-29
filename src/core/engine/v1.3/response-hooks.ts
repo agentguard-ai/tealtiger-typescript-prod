@@ -13,6 +13,7 @@
 
 import type { DecisionV13 } from './types';
 import type { ResponseHookConfig, ResponseHookResult, ResponseHookTrigger } from './soc-types';
+import { elapsedMsSince, monotonicNow } from '../../utils/elapsed';
 
 // ── Internal tracking types ──────────────────────────────────────
 
@@ -162,6 +163,11 @@ export class ResponseHookManager {
     const entry = this.dedupState.get(key);
     if (!entry) return false;
 
+    // Wall-clock on purpose. This asks how long ago a hook last fired, against a
+    // stored `last_invoked_at` timestamp, and a monotonic reading cannot be compared
+    // with one: its origin is arbitrary and process-local. Cooldowns, TTLs and ages
+    // stay on `Date.now()`; only durations measured end to end inside one process move
+    // to the monotonic clock (§3.6, src/core/utils/elapsed.ts).
     const elapsed = Date.now() - entry.last_invoked_at;
     return elapsed < windowMs;
   }
@@ -233,13 +239,13 @@ export class ResponseHookManager {
         await this.sleep(Math.min(delay, config.retry_policy.timeout_ms));
       }
 
-      const startTime = Date.now();
+      const startTime = monotonicNow();
       try {
         const response = await this.withTimeout(
           this.httpInvoker(config.endpoint, payload),
           config.retry_policy.timeout_ms,
         );
-        const latency = Date.now() - startTime;
+        const latency = elapsedMsSince(startTime);
 
         if (response.status_code >= 200 && response.status_code < 300) {
           return {

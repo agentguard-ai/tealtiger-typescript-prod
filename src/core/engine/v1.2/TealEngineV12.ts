@@ -14,6 +14,7 @@ import { ModuleRegistry } from './ModuleRegistry';
 import { TEECValidator } from './TEECValidator';
 import { TEECRegistryLoader } from './TEECRegistryLoader';
 import { TealConfigError } from './errors';
+import { elapsedMsSince, monotonicNow } from '../../utils/elapsed';
 import type {
   TealModule,
   ModuleResult,
@@ -101,7 +102,10 @@ export class TealEngineV12 {
     request: Record<string, unknown>,
     ctx: Partial<ModuleContext> & { correlation_id: string },
   ): Promise<Decision> {
+    // startTime is published as `ModuleContext.timestamp`, a wall-clock instant.
+    // startMonotonic measures durations; see src/core/utils/elapsed.ts and §3.6.
     const startTime = Date.now();
+    const startMonotonic = monotonicNow();
     const fullCtx: ModuleContext = {
       correlation_id: ctx.correlation_id,
       policy_version: '1.2.0',
@@ -172,7 +176,7 @@ export class TealEngineV12 {
         event_type: 'governance.module_failure',
         correlation_id: fullCtx.correlation_id,
         reason: `Module(s) failed: ${failReasons}. Fail-closed default applied.`,
-        startTime,
+        startMonotonic,
         metadata: {
           failed_modules: failedModules.map((f) => ({
             name: f.name,
@@ -190,7 +194,7 @@ export class TealEngineV12 {
         event_type: 'policy.evaluation',
         correlation_id: fullCtx.correlation_id,
         reason: 'No active governance modules for this request',
-        startTime,
+        startMonotonic,
       });
     }
 
@@ -204,13 +208,13 @@ export class TealEngineV12 {
       event_type: merged.event_type,
       correlation_id: fullCtx.correlation_id,
       reason: this.buildReason(merged),
-      startTime,
+      startMonotonic,
       ...(merged.findings && { findings: merged.findings }),
       metadata: {
         ...merged.metadata,
         modules_evaluated: successModules.map((r) => r.name),
         modules_failed: failedModules.map((r) => r.name),
-        evaluation_time_ms: Date.now() - startTime,
+        evaluation_time_ms: elapsedMsSince(startMonotonic),
       },
     });
 
@@ -301,7 +305,7 @@ export class TealEngineV12 {
     event_type: string;
     correlation_id: string;
     reason: string;
-    startTime: number;
+    startMonotonic: number;
     findings?: SecretFinding[];
     metadata?: Record<string, unknown>;
   }): Decision {
@@ -324,7 +328,7 @@ export class TealEngineV12 {
       timestamp: Date.now(),
       module: 'TealEngineV12',
       metadata: {
-        evaluation_time_ms: Date.now() - params.startTime,
+        evaluation_time_ms: elapsedMsSince(params.startMonotonic),
         ...params.metadata,
       },
     };

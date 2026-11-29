@@ -4,6 +4,8 @@
  * @module core/utils
  */
 
+export { monotonicNow, elapsedMsSince } from './elapsed';
+
 export {
   getPackageVersion,
   getComponentVersions,

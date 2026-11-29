@@ -8,6 +8,7 @@
  */
 
 import type { ProviderName } from './LazyLoader';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 /**
  * Target serverless platform
@@ -186,7 +187,7 @@ export class ServerlessOptimizer {
    * @returns Optimized build result
    */
   public async optimize(config: OptimizationConfig): Promise<OptimizedBuild> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     
     // Validate configuration
     this.validateConfig(config);
@@ -201,7 +202,7 @@ export class ServerlessOptimizer {
     const coldStartTime = this.estimateColdStartTime(config, size);
     
     // Build metadata
-    const buildTime = Date.now() - startTime;
+    const buildTime = elapsedMsSince(startTime);
     
     const build: OptimizedBuild = {
       packagePath: config.outputDir || 'dist/serverless',

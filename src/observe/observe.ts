@@ -295,7 +295,13 @@ function createRecursiveProxy<T extends object>(
     get(obj, prop, receiver) {
       const propStr = String(prop);
 
-      // Expose telemetry accessors
+      // Expose telemetry accessors.
+      //
+      // `sessionDurationMs` stays on the wall clock, unlike the per-call `latencyMs`
+      // above which uses `performance.now()`. A session lasts minutes or hours, so a
+      // millisecond of clock resolution is irrelevant, and the figure is reported
+      // alongside cost totals that a reader reconciles against wall-clock billing
+      // windows. `state.startTime` is a `Date.now()` reading for the same reason.
       if (propStr === 'getCost') return () => ({
         ...state.costAccumulator.getSessionCost(state.sessionId),
         sessionDurationMs: Date.now() - state.startTime,

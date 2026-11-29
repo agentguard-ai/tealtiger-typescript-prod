@@ -39,6 +39,7 @@ import {
 import { ExecutionContext } from '../context/ExecutionContext';
 import { ContextManager } from '../context/ContextManager';
 import { getComponentVersionsWithCircuit } from '../utils/version';
+import { elapsedMsSince, monotonicNow } from '../utils/elapsed';
 
 /**
  * Circuit breaker states
@@ -160,7 +161,7 @@ export class TealCircuit {
    * ```
    */
   evaluate(context?: ExecutionContext): Decision {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
 
     // Ensure we have an ExecutionContext
     const executionContext = context || ContextManager.createContext();
@@ -198,7 +199,7 @@ export class TealCircuit {
 
     // Build metadata
     const metadata: Record<string, any> = {
-      evaluation_time_ms: Date.now() - startTime,
+      evaluation_time_ms: elapsedMsSince(startTime),
       circuit_state: this.state,
       failures: this.failures,
       last_failure_time: this.lastFailureTime?.toISOString(),
@@ -324,6 +325,9 @@ export class TealCircuit {
   private shouldAttemptReset(): boolean {
     if (!this.lastFailureTime) return false;
 
+    // Wall-clock on purpose: this is the age of a recorded Date, not a duration
+    // measured end to end in this process, and a monotonic reading cannot be compared
+    // against a Date. See src/core/utils/elapsed.ts for where the line falls.
     const elapsed = Date.now() - this.lastFailureTime.getTime();
     return elapsed >= this.config.timeout;
   }

@@ -33,6 +33,7 @@ import * as fs from 'fs';
 import { TealEngine } from '../core/engine/TealEngine';
 import { PolicyMode } from '../core/engine/types';
 import type { PolicyTestSuite, PolicyTestReport, PolicyTestCase, PolicyTestResult } from '../core/testing/types';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 /**
  * CLI options
@@ -231,12 +232,12 @@ function filterTestsByTags(tests: PolicyTestCase[], tags: string[]): PolicyTestC
  * Run a single test case
  */
 function runTest(engine: TealEngine, testCase: PolicyTestCase, verbose: boolean): PolicyTestResult {
-  const startTime = Date.now();
+  const startTime = monotonicNow();
   
   try {
     // Execute policy evaluation
     const actual = engine.evaluate(testCase.context) as any;
-    const executionTime = Date.now() - startTime;
+    const executionTime = elapsedMsSince(startTime);
     
     // Compare with expected
     const passed = compareDecision(actual, testCase.expected);
@@ -329,7 +330,7 @@ function generateFailureReason(actual: any, expected: any): string {
  * Run test suite
  */
 function runTestSuite(suite: PolicyTestSuite, options: CLIOptions): PolicyTestReport {
-  const startTime = Date.now();
+  const startTime = monotonicNow();
   
   // Apply mode override if specified
   const modeConfig = options.mode 
@@ -357,7 +358,7 @@ function runTestSuite(suite: PolicyTestSuite, options: CLIOptions): PolicyTestRe
     results.push(result);
   }
   
-  const totalTime = Date.now() - startTime;
+  const totalTime = elapsedMsSince(startTime);
   const passed = results.filter(r => r.passed).length;
   const failed = results.filter(r => !r.passed).length;
   

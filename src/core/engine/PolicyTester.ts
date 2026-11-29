@@ -18,6 +18,7 @@ import {
   CoverageReport,
 } from './types';
 import { TealEngine } from './TealEngine';
+import { elapsedMsSince, monotonicNow } from '../utils/elapsed';
 
 /**
  * Test Result
@@ -109,6 +110,8 @@ export class PolicyTester {
    * @returns Test result
    */
   public runTest(testCase: TestCase): TestResult {
+    const startTime = monotonicNow();
+
     try {
       // Execute the test
       const actual = this.engine.test(testCase);
@@ -145,7 +148,12 @@ export class PolicyTester {
           allowed: false,
           triggeredPolicies: [],
           metadata: {
-            evaluationTime: 0,
+            // Measured, not hardcoded. This was `0`, which is indistinguishable from an
+            // evaluation that completed instantly — and `0` is exactly what the engine
+            // itself used to report for every decision, so a reader had no way to tell
+            // a thrown error from a fast success. The engine did do work before it
+            // threw; this says how much.
+            evaluationTime: elapsedMsSince(startTime),
             cacheHit: false,
             engine: 'TealEngine',
           },

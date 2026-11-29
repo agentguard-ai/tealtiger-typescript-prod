@@ -57,6 +57,7 @@ import type { TealGuardConfig } from '../core/guard/TealGuard';
 import type { TealMonitorConfig } from '../core/monitor/TealMonitor';
 import type { TealCircuitConfig } from '../core/circuit/TealCircuit';
 import type { TealAuditConfig } from '../core/audit/TealAudit';
+import { elapsedMsSince, monotonicNow } from '../core/utils/elapsed';
 
 /**
  * Error types for TealTiger
@@ -169,7 +170,7 @@ export class TealBaseClient {
     fn: () => Promise<T>,
     context: RequestContext
   ): Promise<T> {
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     let policyResult: PolicyEvaluationResult | undefined;
 
     try {
@@ -218,7 +219,7 @@ export class TealBaseClient {
             action: context.action,
             ...(context.model && { model: context.model }),
             success: true,
-            duration: Date.now() - startTime
+            duration: elapsedMsSince(startTime)
           },
           ...(context.cost && {
             cost: {
@@ -237,7 +238,7 @@ export class TealBaseClient {
           timestamp: new Date(),
           agentId: context.agentId,
           action: context.action,
-          duration: Date.now() - startTime,
+          duration: elapsedMsSince(startTime),
           ...(context.model && { model: context.model }),
           ...(context.cost && { cost: context.cost }),
           ...(policyResult && {
@@ -272,7 +273,7 @@ export class TealBaseClient {
             action: context.action,
             ...(context.model && { model: context.model }),
             success: false,
-            duration: Date.now() - startTime
+            duration: elapsedMsSince(startTime)
           },
           error: errorDetails
         };
@@ -285,7 +286,7 @@ export class TealBaseClient {
           timestamp: new Date(),
           agentId: context.agentId,
           action: context.action,
-          duration: Date.now() - startTime,
+          duration: elapsedMsSince(startTime),
           error: error instanceof Error ? error.message : 'Unknown error',
           ...(context.metadata && { metadata: context.metadata })
         };
