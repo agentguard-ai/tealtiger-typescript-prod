@@ -77,6 +77,7 @@ describe('TealEngineV12 — Parallel Dispatch', () => {
 
     const decision = await engine.evaluateV12(REQUEST, CTX);
 
+    expect(decision.risk_breakdown).toEqual([]);
     expect(secretsMod.evaluate).toHaveBeenCalledTimes(1);
     expect(registryMod.evaluate).toHaveBeenCalledTimes(1);
     expect(decision.action).toBe(DecisionAction.ALLOW);
@@ -144,6 +145,28 @@ describe('TealEngineV12 — Most Restrictive Wins', () => {
 });
 
 // ── Reason Code Union ────────────────────────────────────────────
+
+describe('TealEngineV12 risk breakdown', () => {
+  it('attributes a multi-policy denial by finding and module', async () => {
+    const first = DENY_RESULT.findings![0];
+    const engine = new TealEngineV12({
+      modules: [
+        mockModule('tealsecrets', { ...DENY_RESULT, findings: [first, { ...first, type: 'token' }] }),
+        mockModule('tealregistry', REDACT_RESULT),
+      ],
+      policy: { secrets: { enabled: true }, tealregistry: { enabled: true } },
+    });
+
+    const decision = await engine.evaluateV12(REQUEST, CTX);
+    expect(decision.action).toBe(DecisionAction.DENY);
+    expect(decision.risk_breakdown).toEqual([
+      { source: 'tealsecrets:aws_access_key', score: 100, detail: 'cloud' },
+      { source: 'tealsecrets:token', score: 100, detail: 'cloud' },
+      { source: 'tealregistry', score: 70, detail: 'PII_DETECTED' },
+    ]);
+    expect(decision.risk_score).toBe(Math.max(...decision.risk_breakdown!.map(({ score }) => score)));
+  });
+});
 
 describe('TealEngineV12 — Reason Code Union', () => {
   it('merges reason codes from all modules', async () => {
@@ -489,7 +512,7 @@ describe('TealEngineV12 — Module-Specific Failure Scenarios', () => {
   });
 
   it('mixed success/failure with fail-closed → DENY', async () => {
-    const okMod = mockModule('tealregistry', ALLOW_RESULT);
+    const okMod = mockModule('tealregistry', REDACT_RESULT);
     const brokenMod = failingModule('tealsecrets', new Error('crash'));
 
     const engine = new TealEngineV12({
@@ -500,6 +523,10 @@ describe('TealEngineV12 — Module-Specific Failure Scenarios', () => {
     const decision = await engine.evaluateV12(REQUEST, CTX);
     // Even though tealregistry succeeded, fail-closed means DENY
     expect(decision.action).toBe(DecisionAction.DENY);
+    expect(decision.risk_breakdown).toEqual(expect.arrayContaining([
+      { source: 'tealregistry', score: 70, detail: 'PII_DETECTED' },
+      { source: 'tealsecrets', score: 100, detail: 'Module evaluation failed' },
+    ]));
   });
 
   it('every Decision includes correlation_id, policy_version, teec_version', async () => {
