@@ -28,6 +28,7 @@ import {
   ReasonCode,
   PolicyMode,
   type ComponentVersions,
+  type RiskContribution,
 } from '../types';
 
 // ── Action severity for "most restrictive wins" merge ────────────
@@ -174,6 +175,9 @@ export class TealEngineV12 {
         action: DecisionAction.DENY,
         reason_codes: [ReasonCode.POLICY_VIOLATION],
         event_type: 'governance.module_failure',
+        risk_breakdown: moduleResults.flatMap(({ name, result }) => result
+          ? this.riskContributions(name, result)
+          : [{ source: name, score: ACTION_SEVERITY.DENY, detail: 'Module evaluation failed' }]),
         correlation_id: fullCtx.correlation_id,
         reason: `Module(s) failed: ${failReasons}. Fail-closed default applied.`,
         startMonotonic,
@@ -208,6 +212,9 @@ export class TealEngineV12 {
       event_type: merged.event_type,
       correlation_id: fullCtx.correlation_id,
       reason: this.buildReason(merged),
+      risk_breakdown: this.computeRiskScore(merged.action) === 0
+        ? []
+        : successModules.flatMap(({ name, result }) => this.riskContributions(name, result!)),
       startMonotonic,
       ...(merged.findings && { findings: merged.findings }),
       metadata: {
@@ -306,6 +313,7 @@ export class TealEngineV12 {
     correlation_id: string;
     reason: string;
     startMonotonic: number;
+    risk_breakdown?: RiskContribution[];
     findings?: SecretFinding[];
     metadata?: Record<string, unknown>;
   }): Decision {
@@ -317,6 +325,7 @@ export class TealEngineV12 {
           ? 'none'
           : 'v1.2-governance',
       risk_score: this.computeRiskScore(params.action as string),
+      risk_breakdown: params.risk_breakdown ?? [],
       mode: this.mode,
       policy_id: 'v1.2-governance',
       policy_version: '1.2.0',
@@ -338,6 +347,19 @@ export class TealEngineV12 {
     }
 
     return decision;
+  }
+
+  private riskContributions(name: string, result: ModuleResult): RiskContribution[] {
+    const score = this.computeRiskScore(result.action);
+    if (score === 0) return [];
+    if (result.findings?.length) {
+      return result.findings.map(({ type, category }) => ({
+        source: `${name}:${type}`,
+        score,
+        detail: category,
+      }));
+    }
+    return [{ source: name, score, detail: result.reason_codes.join(', ') }];
   }
 
   private computeRiskScore(action: string): number {
