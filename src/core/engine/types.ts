@@ -501,6 +501,12 @@ export interface CostInfo {
   };
 }
 
+export interface RiskContribution {
+  source: string;
+  score: number;
+  detail?: string;
+}
+
 /**
  * Deterministic decision object returned by all policy-enforcing components
  * 
@@ -525,6 +531,9 @@ export interface Decision {
   
   /** Risk score between 0 and 100 (inclusive) */
   risk_score: number;
+
+  /** Attribution from engines that report per-policy risk contributions. */
+  risk_breakdown?: RiskContribution[];
   
   /** Evaluation mode used for this decision */
   mode: PolicyMode;

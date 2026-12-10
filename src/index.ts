@@ -82,6 +82,7 @@ export {
 export type {
   ModeConfig,
   Decision,
+  RiskContribution,
   ComponentVersions,
   CostInfo
 } from './core/engine/types';
